@@ -876,6 +876,12 @@ class Azienda(models.Model):
     logo = models.FileField(
         "logo per la carta intestata", upload_to="azienda/", blank=True, help_text="Immagine PNG, JPG o SVG."
     )
+    serie_fatture = models.CharField(
+        "serie delle fatture emesse dal gestionale",
+        max_length=10,
+        blank=True,
+        help_text="Suffisso della numerazione, es. G per 1/G, 2/G… Serve a non sovrapporsi alle fatture fatte a mano in un altro programma: concordarlo con il commercialista.",
+    )
     contatto_emergenza = models.TextField(
         "contatto d'emergenza 24h", blank=True, help_text="Per la dichiarazione merci pericolose: nome, telefoni, email."
     )
@@ -1048,7 +1054,15 @@ class PreFattura(models.Model):
     class Stato(models.TextChoices):
         BOZZA = "bozza", "Bozza"
         ESPORTATA = "esportata", "Esportata"
+        EMESSA = "emessa", "Fattura emessa"
         REGISTRATA = "registrata", "Registrata in contabilità"
+
+    class EsitoSdi(models.TextChoices):
+        DA_INVIARE = "", "Da caricare per l'invio"
+        INVIATA = "inviata", "Inviata allo SDI"
+        CONSEGNATA = "consegnata", "Consegnata"
+        MANCATA_CONSEGNA = "mancata_consegna", "Mancata consegna"
+        SCARTATA = "scartata", "Scartata"
 
     class Natura(models.TextChoices):
         NESSUNA = "", "Imponibile (IVA applicata)"
@@ -1074,6 +1088,9 @@ class PreFattura(models.Model):
         "numero fattura definitivo", max_length=40, blank=True, help_text="Assegnato dal software di contabilità."
     )
     data_fattura = models.DateField("data fattura definitiva", null=True, blank=True)
+    progressivo = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    anno = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    esito_sdi = models.CharField("esito SDI", max_length=20, choices=EsitoSdi.choices, blank=True)
     pagata = models.BooleanField("pagamento ricevuto", default=False)
     data_pagamento = models.DateField(null=True, blank=True)
     note = models.TextField(blank=True)
@@ -1093,6 +1110,11 @@ class PreFattura(models.Model):
 
     def get_absolute_url(self):
         return reverse("prefattura", args=[self.pk])
+
+    @property
+    def emessa(self):
+        """Fattura con numero definitivo assegnato dal gestionale: non è più modificabile."""
+        return self.progressivo is not None
 
     @property
     def imponibile(self):

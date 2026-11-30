@@ -70,14 +70,14 @@ CRUD = {
     "rigaordine": (RigaOrdine, ["ordine", "prodotto", "quantita", "prezzo_unitario", "lotto"]),
     "vocelistino": (VoceListino, ["produttore", "formula", "tipo", "descrizione", "quantita_minima", "costo_unitario", "prezzo_unitario", "valido_dal", "valido_fino", "note"]),
     "promemoria": (Promemoria, ["testo", "scadenza", "cliente", "progetto", "assegnato_a", "fatto"]),
-    "azienda": (Azienda, ["ragione_sociale", "partita_iva", "codice_fiscale", "regime_fiscale", "indirizzo", "cap", "comune", "provincia", "codice_paese", "iban", "email", "telefono", "logo", "piede_documenti", "contatto_emergenza", "dichiarante"]),
+    "azienda": (Azienda, ["ragione_sociale", "partita_iva", "codice_fiscale", "regime_fiscale", "indirizzo", "cap", "comune", "provincia", "codice_paese", "iban", "email", "telefono", "logo", "piede_documenti", "serie_fatture", "contatto_emergenza", "dichiarante"]),
     "acquisto": (OrdineAcquisto, ["produttore", "ordine", "data", "data_consegna_richiesta", "stato", "ddt_fornitore", "fattura_fornitore", "importo_fattura_fornitore", "note"]),
     "rigaacquisto": (RigaAcquisto, ["ordine_acquisto", "tipo", "descrizione", "quantita", "costo_unitario"]),
     "ddt": (DDT, ["cliente", "ordine", "data", "luogo_partenza", "destinazione", "causale", "vettore", "porto", "colli", "peso_kg", "peso_netto_kg", "aspetto", "note"]),
     "spedizione": (Spedizione, ["cliente", "ordine", "data", "riferimenti", "resa", "vettore", "nave_viaggio", "container", "sigillo", "porto_imbarco", "porto_sbarco", "destinazione", "note"]),
     "collo": (Collo, ["spedizione", "prodotto", "descrizione", "quantita", "lotto", "cartoni", "peso_lordo_kg", "peso_netto_kg", "dimensioni", "un", "descrizione_adr"]),
     "rigaddt": (RigaDDT, ["ddt", "codice", "descrizione", "quantita", "lotto"]),
-    "prefattura": (PreFattura, ["cliente", "ordine", "ddt", "data", "aliquota_iva", "natura", "pagamento", "data_scadenza", "stato", "numero_fattura", "data_fattura", "pagata", "data_pagamento", "note"]),
+    "prefattura": (PreFattura, ["cliente", "ordine", "ddt", "data", "aliquota_iva", "natura", "pagamento", "data_scadenza", "stato", "numero_fattura", "data_fattura", "esito_sdi", "pagata", "data_pagamento", "note"]),
     "rigaprefattura": (RigaPreFattura, ["prefattura", "tipo", "codice", "descrizione", "quantita", "prezzo_unitario"]),
 }
 
@@ -172,6 +172,15 @@ def modifica(request, modello, pk=None):
     obj = get_object_or_404(Model, pk=pk) if pk else None
     if not puo(request.user, "change" if obj else "add", Model):
         return _negato(request, obj.get_absolute_url() if obj else "/")
+    # una fattura emessa non si modifica più: restano solo esito dell'invio e pagamento
+    bloccata = obj if isinstance(obj, PreFattura) else getattr(obj, "prefattura", None) if isinstance(obj, RigaPreFattura) else None
+    if bloccata is None and Model is RigaPreFattura and request.GET.get("prefattura"):
+        bloccata = PreFattura.objects.filter(pk=request.GET.get("prefattura")).first()
+    if bloccata is not None and bloccata.emessa:
+        if Model is RigaPreFattura:
+            messages.error(request, f"La fattura {bloccata.numero_fattura} è emessa: le righe non si possono più modificare.")
+            return redirect(bloccata)
+        campi = ["esito_sdi", "pagata", "data_pagamento"]
     iniziali = {k: v for k, v in request.GET.items() if k in campi}
     Form = modelform_factory(Model, fields=campi, formfield_callback=_campo_form)
     form = Form(request.POST or None, request.FILES or None, instance=obj, initial=iniziali)
@@ -206,6 +215,10 @@ def elimina(request, modello, pk):
     obj = get_object_or_404(CRUD[modello][0], pk=pk)
     if not puo(request.user, "delete", CRUD[modello][0]):
         return _negato(request)
+    fattura = obj if isinstance(obj, PreFattura) else getattr(obj, "prefattura", None) if isinstance(obj, RigaPreFattura) else None
+    if fattura is not None and fattura.emessa:
+        messages.error(request, f"La fattura {fattura.numero_fattura} è emessa e non si può eliminare.")
+        return redirect(fattura)
     try:
         obj.delete()
         messages.success(request, "Eliminato.")
@@ -578,7 +591,8 @@ def ddt(request, pk):
 @login_required
 def prefatture(request):
     qs = PreFattura.objects.select_related("cliente", "ordine").prefetch_related("righe")
-    return render(request, "ws/prefatture.html", {"prefatture": qs})
+    da_inviare = PreFattura.objects.filter(progressivo__isnull=False, esito_sdi="").count()
+    return render(request, "ws/prefatture.html", {"prefatture": qs, "da_inviare": da_inviare})
 
 
 @login_required
@@ -602,7 +616,7 @@ def prefattura_esporta(request, pk, formato):
         contenuto, tipo, nome = documenti.prefattura_csv(pf), "text/csv; charset=utf-8", f"{pf.numero}.csv"
     else:
         raise Http404
-    if pf.stato == PreFattura.Stato.BOZZA:
+    if pf.stato == PreFattura.Stato.BOZZA and not pf.emessa:
         pf.stato = PreFattura.Stato.ESPORTATA
         pf.save(update_fields=["stato"])
     risposta = HttpResponse(contenuto, content_type=tipo)
@@ -1212,3 +1226,39 @@ def messaggio_stato(request, pk):
         m.stato = request.POST["stato"]
         m.save(update_fields=["stato"])
     return redirect(_next(request, m.get_absolute_url()))
+
+
+# --------------------------------------------------------------------------
+# Emissione delle fatture
+# --------------------------------------------------------------------------
+@richiede("change", PreFattura)
+@require_POST
+def prefattura_emetti(request, pk):
+    pf = get_object_or_404(PreFattura, pk=pk)
+    try:
+        if request.POST.get("azione") == "annulla":
+            documenti.annulla_emissione(pf)
+            messages.success(request, "Emissione annullata: il numero è di nuovo libero.")
+        else:
+            documenti.emetti_fattura(pf)
+            messages.success(request, f"Fattura emessa con il numero {pf.numero_fattura}. Scarica l'XML e caricalo per l'invio allo SDI.")
+    except flusso.FlussoError as e:
+        messages.error(request, str(e))
+    return redirect(pf)
+
+
+@richiede("change", PreFattura)
+def prefatture_zip(request):
+    from django.http import HttpResponse
+
+    da_inviare = PreFattura.objects.filter(progressivo__isnull=False, esito_sdi="").select_related("cliente", "ordine", "ddt")
+    if request.method == "POST":
+        n = da_inviare.update(esito_sdi=PreFattura.EsitoSdi.INVIATA)
+        messages.success(request, f"{n} fatture segnate come inviate allo SDI.")
+        return redirect("prefatture")
+    if not da_inviare:
+        messages.error(request, "Non ci sono fatture emesse da caricare.")
+        return redirect("prefatture")
+    risposta = HttpResponse(documenti.archivio_xml(da_inviare), content_type="application/zip")
+    risposta["Content-Disposition"] = f'attachment; filename="fatture-da-inviare-{flusso.oggi():%Y%m%d}.zip"'
+    return risposta

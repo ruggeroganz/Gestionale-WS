@@ -20,7 +20,7 @@ SEZIONI = {
     "acquisti": ("Ordini ai produttori", ("acquisti", "acquisto")),
     "spedizioni": ("DDT e spedizioni", ("ddt_elenco", "ddt", "spedizioni", "spedizione")),
     "posta": ("Posta e assistente", ("posta", "messaggio", "posta_carica", "messaggio_analizza", "messaggio_applica", "messaggio_stato")),
-    "fatture": ("Pre-fatture", ("prefatture", "prefattura", "prefattura_esporta")),
+    "fatture": ("Pre-fatture", ("prefatture", "prefattura", "prefattura_esporta", "prefattura_emetti", "prefatture_zip")),
 }  # fmt: skip
 PAGINA_SEZIONE = {pagina: chiave for chiave, (_, pagine) in SEZIONI.items() for pagina in pagine}
 # modelli del form generico e documenti PDF -> sezione

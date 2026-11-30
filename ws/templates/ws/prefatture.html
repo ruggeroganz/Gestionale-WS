@@ -2,10 +2,12 @@
 {% block title %}Pre-fatture{% endblock %}
 {% block content %}
 <div class="head"><div><h1>Pre-fatture</h1><div class="sub">Bozze da importare nel software di contabilità, che assegna il numero definitivo e invia la fattura elettronica.</div></div><div class="actions"><a class="btn sec" href="{% url 'nuovo' 'prefattura' %}">+ Pre-fattura manuale</a></div></div>
+{% if da_inviare %}<div class="alert"><strong>{{ da_inviare }} fatture emesse da caricare per l'invio allo SDI.</strong> <a href="{% url 'prefatture_zip' %}">Scarica gli XML in un file ZIP</a>, caricali nel servizio di invio e poi
+  <form class="inline" method="post" action="{% url 'prefatture_zip' %}">{% csrf_token %}<button class="link">segnale come inviate</button></form>.</div>{% endif %}
 <div class="card"><div class="tw"><table><tr><th>Pre-fattura</th><th>Data</th><th>Cliente</th><th>Ordine</th><th>Stato</th><th>Fattura definitiva</th><th class="n">Imponibile</th><th class="n">Totale</th></tr>
 {% for f in prefatture %}<tr><td><a href="{{ f.get_absolute_url }}">{{ f.numero }}</a></td><td>{{ f.data|date:"d/m/Y" }}</td><td>{{ f.cliente }}</td><td>{% if f.ordine %}<a href="{{ f.ordine.get_absolute_url }}">{{ f.ordine.numero }}</a>{% else %}—{% endif %}</td>
   <td><span class="badge {% if f.stato == 'registrata' %}ok{% elif f.stato == 'esportata' %}info{% endif %}">{{ f.get_stato_display }}</span></td>
-  <td>{% if f.numero_fattura %}n. {{ f.numero_fattura }}{% if f.data_fattura %} del {{ f.data_fattura|date:"d/m/Y" }}{% endif %}{% else %}—{% endif %}</td>
+  <td>{% if f.numero_fattura %}n. {{ f.numero_fattura }}{% if f.data_fattura %} del {{ f.data_fattura|date:"d/m/Y" }}{% endif %}{% if f.emessa %}<div class="small"><span class="badge {% if f.esito_sdi == 'consegnata' %}ok{% elif f.esito_sdi == 'scartata' %}bad{% elif f.esito_sdi == 'mancata_consegna' %}warn{% elif f.esito_sdi %}info{% endif %}">{{ f.get_esito_sdi_display }}</span></div>{% endif %}{% else %}—{% endif %}</td>
   <td class="n">{{ f.imponibile|floatformat:"2g" }} €</td><td class="n">{{ f.totale|floatformat:"2g" }} €</td></tr>
 {% empty %}<tr><td colspan="8" class="muted">Nessuna pre-fattura.</td></tr>{% endfor %}</table></div></div>
 {% endblock %}

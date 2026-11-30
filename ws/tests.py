@@ -1075,3 +1075,102 @@ def SimpleUploadedFileEml(nome, dati):
     from django.core.files.uploadedfile import SimpleUploadedFile
 
     return SimpleUploadedFile(nome, dati, content_type="message/rfc822")
+
+
+class EmissioneFattureTest(OrdineConDocumenti):
+    def setUp(self):
+        super().setUp()
+        self.pf = documenti.genera_prefattura(self.ordine)
+        self.client.force_login(get_user_model().objects.create_superuser("capo", password="x"))
+
+    def test_emissione_numerazione_e_xml(self):
+        az = Azienda.objects.get()
+        az.serie_fatture = "G"
+        az.save()
+        documenti.emetti_fattura(self.pf)
+        self.assertEqual((self.pf.numero_fattura, self.pf.progressivo, self.pf.anno, self.pf.data_fattura, self.pf.stato), ("1/G", 1, oggi().year, oggi(), "emessa"))
+        seconda = documenti.emetti_fattura(documenti.genera_prefattura(self.ordine))
+        self.assertEqual(seconda.numero_fattura, "2/G")
+        xml = documenti.prefattura_xml(self.pf).decode()
+        self.assertIn("<Numero>1/G</Numero>", xml)
+        self.assertIn(f"<Data>{oggi().isoformat()}</Data>", xml)
+        with self.assertRaises(flusso.FlussoError):
+            documenti.emetti_fattura(self.pf)  # non si emette due volte
+
+    def test_non_si_emette_con_dati_mancanti_o_numero_esterno(self):
+        self.cliente.codice_sdi = ""
+        self.cliente.save()
+        r = self.client.post(reverse("prefattura_emetti", args=[self.pf.pk]), follow=True)
+        self.assertContains(r, "codice destinatario SDI")
+        self.pf.refresh_from_db()
+        self.assertFalse(self.pf.emessa)
+        self.cliente.codice_sdi = "ABC1234"
+        self.cliente.save()
+        self.pf.numero_fattura = "214/2026"  # numero assegnato da un altro programma
+        self.pf.save()
+        with self.assertRaises(flusso.FlussoError):
+            documenti.emetti_fattura(self.pf)
+
+    def test_fattura_emessa_bloccata(self):
+        self.client.post(reverse("prefattura_emetti", args=[self.pf.pk]))
+        self.pf.refresh_from_db()
+        self.assertTrue(self.pf.emessa)
+        riga = self.pf.righe.first()
+        prima = (riga.quantita, riga.prezzo_unitario)
+        r = self.client.post(reverse("modifica", args=["rigaprefattura", riga.pk]), {"prefattura": self.pf.pk, "tipo": "prodotto", "descrizione": "x", "quantita": 1, "prezzo_unitario": "1"})
+        self.assertRedirects(r, self.pf.get_absolute_url())
+        riga.refresh_from_db()
+        self.assertEqual((riga.quantita, riga.prezzo_unitario), prima)
+        self.assertEqual(self.client.get(reverse("nuovo", args=["rigaprefattura"]) + f"?prefattura={self.pf.pk}").status_code, 302)
+        self.client.post(reverse("elimina", args=["prefattura", self.pf.pk]))
+        self.client.post(reverse("elimina", args=["rigaprefattura", riga.pk]))
+        self.assertTrue(PreFattura.objects.filter(pk=self.pf.pk).exists())
+        self.assertEqual(self.pf.righe.count(), 2)
+        # restano modificabili solo esito dell'invio e pagamento
+        r = self.client.get(reverse("modifica", args=["prefattura", self.pf.pk]))
+        self.assertEqual(list(r.context["form"].fields), ["esito_sdi", "pagata", "data_pagamento"])
+        self.client.post(reverse("modifica", args=["prefattura", self.pf.pk]), {"esito_sdi": "consegnata", "pagata": "on", "aliquota_iva": "4"})
+        self.pf.refresh_from_db()
+        self.assertEqual((self.pf.esito_sdi, self.pf.pagata, self.pf.aliquota_iva), ("consegnata", True, 22))
+
+    def test_annulla_solo_l_ultima_non_inviata(self):
+        documenti.emetti_fattura(self.pf)
+        seconda = documenti.emetti_fattura(documenti.genera_prefattura(self.ordine))
+        with self.assertRaises(flusso.FlussoError):
+            documenti.annulla_emissione(self.pf)  # lascerebbe un buco
+        seconda.esito_sdi = "inviata"
+        seconda.save()
+        with self.assertRaises(flusso.FlussoError):
+            documenti.annulla_emissione(seconda)  # già inviata
+        seconda.esito_sdi = ""
+        seconda.save()
+        self.client.post(reverse("prefattura_emetti", args=[seconda.pk]), {"azione": "annulla"})
+        seconda.refresh_from_db()
+        self.assertEqual((seconda.emessa, seconda.numero_fattura, seconda.stato), (False, "", "bozza"))
+        self.assertEqual(documenti.emetti_fattura(seconda).numero_fattura, "2")  # il numero viene riusato
+
+    def test_zip_delle_fatture_da_inviare(self):
+        import io, zipfile
+
+        self.assertRedirects(self.client.get(reverse("prefatture_zip")), reverse("prefatture"))  # niente da inviare
+        documenti.emetti_fattura(self.pf)
+        documenti.genera_prefattura(self.ordine)  # una bozza: non entra nello zip
+        self.assertContains(self.client.get(reverse("prefatture")), "1 fatture emesse da caricare")
+        r = self.client.get(reverse("prefatture_zip"))
+        nomi = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+        self.assertEqual(nomi, [documenti.nome_file_xml(self.pf)])
+        self.client.post(reverse("prefatture_zip"))
+        self.pf.refresh_from_db()
+        self.assertEqual(self.pf.esito_sdi, "inviata")
+        self.assertNotContains(self.client.get(reverse("prefatture")), "fatture emesse da caricare")
+
+    def test_pdf_della_fattura_emessa(self):
+        from django.test import RequestFactory
+
+        from .views import _html_pdf
+
+        documenti.emetti_fattura(self.pf)
+        html = _html_pdf(RequestFactory().get("/"), "ws/prefattura.html", "d", self.pf, Azienda.corrente(), None)
+        self.assertIn("Fattura n.", html)
+        self.assertIn("copia di cortesia", html)
+        self.assertNotIn("documento non valido ai fini fiscali", html)

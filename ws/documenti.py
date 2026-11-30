@@ -390,3 +390,60 @@ def prefattura_csv(pf):
              pf.ddt.numero if pf.ddt_id else ""]
         )  # fmt: skip
     return ("﻿" + out.getvalue()).encode("utf-8")
+
+
+# --------------------------------------------------------------------------
+# Emissione della fattura: numero definitivo assegnato dal gestionale
+# --------------------------------------------------------------------------
+@transaction.atomic
+def emetti_fattura(pf):
+    """Assegna numero e data definitivi. Da quel momento la fattura non si modifica più."""
+    from .models import oggi
+
+    if pf.emessa:
+        raise flusso.FlussoError(f"Fattura già emessa con il numero {pf.numero_fattura}.")
+    if pf.numero_fattura:
+        raise flusso.FlussoError("Questa pre-fattura ha già un numero assegnato da un altro programma.")
+    mancanti = controlli_prefattura(pf)
+    if mancanti:
+        raise flusso.FlussoError("Prima di emettere la fattura: " + " ".join(mancanti))
+    data = oggi()
+    emesse = PreFattura.objects.select_for_update().filter(anno=data.year, progressivo__isnull=False)
+    ultima = emesse.order_by("-progressivo").first()
+    if ultima and ultima.data_fattura and ultima.data_fattura > data:
+        raise flusso.FlussoError(f"L'ultima fattura emessa ({ultima.numero_fattura}) ha una data successiva a oggi.")
+    serie = Azienda.corrente().serie_fatture.strip()
+    pf.progressivo = (ultima.progressivo if ultima else 0) + 1
+    pf.anno = data.year
+    pf.numero_fattura = f"{pf.progressivo}/{serie}" if serie else str(pf.progressivo)
+    pf.data_fattura = data
+    pf.stato = PreFattura.Stato.EMESSA
+    pf.save()
+    return pf
+
+
+@transaction.atomic
+def annulla_emissione(pf):
+    """Toglie il numero a una fattura emessa per errore: solo se è l'ultima e non è stata inviata."""
+    if not pf.emessa:
+        raise flusso.FlussoError("Questa fattura non è stata emessa dal gestionale.")
+    if pf.esito_sdi:
+        raise flusso.FlussoError("La fattura risulta già inviata allo SDI: per correggerla serve una nota di credito.")
+    if PreFattura.objects.filter(anno=pf.anno, progressivo__gt=pf.progressivo).exists():
+        raise flusso.FlussoError("Si può annullare solo l'ultima fattura emessa, per non lasciare buchi nella numerazione.")
+    pf.progressivo = pf.anno = pf.data_fattura = None
+    pf.numero_fattura = ""
+    pf.stato = PreFattura.Stato.BOZZA
+    pf.save()
+    return pf
+
+
+def archivio_xml(fatture):
+    """File ZIP con gli XML delle fatture, da caricare in blocco nel servizio di invio allo SDI."""
+    import zipfile
+
+    uscita = io.BytesIO()
+    with zipfile.ZipFile(uscita, "w", zipfile.ZIP_DEFLATED) as z:
+        for pf in fatture:
+            z.writestr(nome_file_xml(pf), prefattura_xml(pf))
+    return uscita.getvalue()

@@ -175,6 +175,18 @@ un test con il commercialista prima di usarlo.
   progetto, raccolte nel cruscotto.
 - **Ricerca** su clienti, progetti, prodotti, formule, packaging e documenti.
 
+### Emissione delle fatture
+
+Su una pre-fattura completa, «Emetti fattura» assegna numero progressivo
+dell'anno e data definitivi (con la serie indicata in «Dati azienda», es.
+`1/G`) e blocca righe e importi: restano modificabili solo esito dell'invio e
+pagamento. L'XML esce con quel numero, pronto per un servizio che lo invia
+allo SDI così com'è (es. Smart Hub di Wolters Kluwer, che non ha API: gli XML
+si scaricano in un unico ZIP da «Pre-fatture» e si caricano a mano). Si può
+annullare solo l'ultima fattura emessa e non ancora inviata. Chi invece fa la
+fattura in un altro programma continua a usare la pre-fattura come bozza e a
+riportare il numero a mano.
+
 ### Posta e assistente
 
 `ws/assistente.py` legge una mail (.eml) con i suoi allegati PDF, chiede al
