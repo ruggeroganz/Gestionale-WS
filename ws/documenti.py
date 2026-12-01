@@ -341,7 +341,7 @@ def prefattura_xml(pf):
     _el(riepilogo, "ImponibileImporto", f"{pf.imponibile:.2f}")
     _el(riepilogo, "Imposta", f"{pf.imposta:.2f}")
     if pf.natura:
-        _el(riepilogo, "RiferimentoNormativo", pf.get_natura_display().split(" · ", 1)[-1])
+        _el(riepilogo, "RiferimentoNormativo", (pf.riferimento_normativo or pf.get_natura_display().split(" · ", 1)[-1])[:100])
     else:
         _el(riepilogo, "EsigibilitaIVA", "I")
 

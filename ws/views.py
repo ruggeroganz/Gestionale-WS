@@ -77,7 +77,7 @@ CRUD = {
     "spedizione": (Spedizione, ["cliente", "ordine", "data", "riferimenti", "resa", "vettore", "nave_viaggio", "container", "sigillo", "porto_imbarco", "porto_sbarco", "destinazione", "note"]),
     "collo": (Collo, ["spedizione", "prodotto", "descrizione", "quantita", "lotto", "cartoni", "peso_lordo_kg", "peso_netto_kg", "dimensioni", "un", "descrizione_adr"]),
     "rigaddt": (RigaDDT, ["ddt", "codice", "descrizione", "quantita", "lotto"]),
-    "prefattura": (PreFattura, ["cliente", "ordine", "ddt", "data", "aliquota_iva", "natura", "pagamento", "data_scadenza", "stato", "numero_fattura", "data_fattura", "esito_sdi", "pagata", "data_pagamento", "note"]),
+    "prefattura": (PreFattura, ["cliente", "ordine", "ddt", "data", "aliquota_iva", "natura", "riferimento_normativo", "pagamento", "data_scadenza", "stato", "numero_fattura", "data_fattura", "esito_sdi", "pagata", "data_pagamento", "note"]),
     "rigaprefattura": (RigaPreFattura, ["prefattura", "tipo", "codice", "descrizione", "quantita", "prezzo_unitario"]),
 }
 

@@ -1081,6 +1081,9 @@ class PreFattura(models.Model):
     data = models.DateField(default=oggi)
     aliquota_iva = models.DecimalField("aliquota IVA (%)", max_digits=5, decimal_places=2, default=Decimal("22"))
     natura = models.CharField("natura IVA", max_length=4, choices=Natura.choices, blank=True, help_text="Da indicare solo con aliquota 0.")
+    riferimento_normativo = models.CharField(
+        max_length=100, blank=True, help_text="Con aliquota 0: la norma da riportare in fattura, es. Art. 8 c.1 lett.b DPR 633/72."
+    )
     pagamento = models.CharField("condizioni di pagamento", max_length=120, blank=True)
     data_scadenza = models.DateField("scadenza pagamento", null=True, blank=True)
     stato = models.CharField(max_length=20, choices=Stato.choices, default=Stato.BOZZA)
