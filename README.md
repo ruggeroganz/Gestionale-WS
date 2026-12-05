@@ -183,7 +183,9 @@ dell'anno e data definitivi (con la serie indicata in «Dati azienda», es.
 pagamento. L'XML esce con quel numero, pronto per un servizio che lo invia
 allo SDI così com'è (es. Smart Hub di Wolters Kluwer, che non ha API: gli XML
 si scaricano in un unico ZIP da «Pre-fatture» e si caricano a mano). Si può
-annullare solo l'ultima fattura emessa e non ancora inviata. Chi invece fa la
+annullare solo l'ultima fattura emessa e non ancora inviata. Gli esiti dello SDI si
+aggiornano caricando in «Pre-fatture» l'elenco Excel delle fatture attive
+esportato da Smart Hub (colonne Numero, Anno, Stato esito). Chi invece fa la
 fattura in un altro programma continua a usare la pre-fattura come bozza e a
 riportare il numero a mano.
 

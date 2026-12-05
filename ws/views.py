@@ -1262,3 +1262,26 @@ def prefatture_zip(request):
     risposta = HttpResponse(documenti.archivio_xml(da_inviare), content_type="application/zip")
     risposta["Content-Disposition"] = f'attachment; filename="fatture-da-inviare-{flusso.oggi():%Y%m%d}.zip"'
     return risposta
+
+
+@richiede("change", PreFattura)
+@require_POST
+def prefatture_esiti(request):
+    f = request.FILES.get("file")
+    if not f:
+        messages.error(request, "Scegli il file Excel con l'elenco delle fatture.")
+        return redirect("prefatture")
+    try:
+        r = documenti.importa_esiti(f.read())
+    except flusso.FlussoError as e:
+        messages.error(request, str(e))
+        return redirect("prefatture")
+    messages.success(request, f"Esiti letti: {len(r['aggiornate'])} fatture aggiornate, {r['invariate']} già allineate.")
+    if r["importi_diversi"]:
+        messages.error(request, "Totale diverso tra file e gestionale per: " + ", ".join(r["importi_diversi"]) + ". Verificare.")
+    if r["sconosciuti"]:
+        messages.error(request, "Stato non riconosciuto, esito lasciato com'era: " + "; ".join(r["sconosciuti"][:10]))
+    if r["non_trovate"]:
+        altre = f" e altre {len(r['non_trovate']) - 8}" if len(r["non_trovate"]) > 8 else ""
+        messages.info(request, f"{len(r['non_trovate'])} righe del file non corrispondono a fatture emesse dal gestionale ({', '.join(r['non_trovate'][:8])}{altre}): ignorate.")
+    return redirect("prefatture")

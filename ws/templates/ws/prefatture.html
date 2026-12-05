@@ -2,8 +2,11 @@
 {% block title %}Pre-fatture{% endblock %}
 {% block content %}
 <div class="head"><div><h1>Pre-fatture</h1><div class="sub">Bozze da importare nel software di contabilità, che assegna il numero definitivo e invia la fattura elettronica.</div></div><div class="actions"><a class="btn sec" href="{% url 'nuovo' 'prefattura' %}">+ Pre-fattura manuale</a></div></div>
-{% if da_inviare %}<div class="alert"><strong>{{ da_inviare }} fatture emesse da caricare per l'invio allo SDI.</strong> <a href="{% url 'prefatture_zip' %}">Scarica gli XML in un file ZIP</a>, caricali nel servizio di invio e poi
+{% if da_inviare %}<div class="alert"><strong>{{ da_inviare }} fatture emesse da caricare per l'invio allo SDI.</strong> <a href="{% url 'prefatture_zip' %}">Scarica gli XML in un file ZIP</a>, estrailo e trascina i file XML (non lo ZIP) nel riquadro di importazione di Smart Hub; poi
   <form class="inline" method="post" action="{% url 'prefatture_zip' %}">{% csrf_token %}<button class="link">segnale come inviate</button></form>.</div>{% endif %}
+<div class="card"><div class="ch"><h2>Esiti dello SDI</h2></div><form method="post" enctype="multipart/form-data" action="{% url 'prefatture_esiti' %}" class="cb note" style="margin:0">{% csrf_token %}
+  <input type="file" name="file" id="id_esiti" accept=".xlsx" required aria-label="File Excel degli esiti"><button class="btn sec">Leggi gli esiti</button>
+  <span class="small muted" style="align-self:center">L'elenco Excel delle fatture attive esportato da Smart Hub: aggiorna l'esito di ogni fattura emessa dal gestionale.</span></form></div>
 <div class="card"><div class="tw"><table><tr><th>Pre-fattura</th><th>Data</th><th>Cliente</th><th>Ordine</th><th>Stato</th><th>Fattura definitiva</th><th class="n">Imponibile</th><th class="n">Totale</th></tr>
 {% for f in prefatture %}<tr><td><a href="{{ f.get_absolute_url }}">{{ f.numero }}</a></td><td>{{ f.data|date:"d/m/Y" }}</td><td>{{ f.cliente }}</td><td>{% if f.ordine %}<a href="{{ f.ordine.get_absolute_url }}">{{ f.ordine.numero }}</a>{% else %}—{% endif %}</td>
   <td><span class="badge {% if f.stato == 'registrata' %}ok{% elif f.stato == 'esportata' %}info{% endif %}">{{ f.get_stato_display }}</span></td>

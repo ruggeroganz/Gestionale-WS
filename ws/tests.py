@@ -1174,3 +1174,60 @@ class EmissioneFattureTest(OrdineConDocumenti):
         self.assertIn("Fattura n.", html)
         self.assertIn("copia di cortesia", html)
         self.assertNotIn("documento non valido ai fini fiscali", html)
+
+
+class EsitiSdiTest(OrdineConDocumenti):
+    def setUp(self):
+        super().setUp()
+        az = Azienda.objects.get()
+        az.serie_fatture = "G"
+        az.save()
+        self.f1 = documenti.emetti_fattura(documenti.genera_prefattura(self.ordine))
+        self.f2 = documenti.emetti_fattura(documenti.genera_prefattura(self.ordine))
+        self.f3 = documenti.emetti_fattura(documenti.genera_prefattura(self.ordine))
+        self.client.force_login(get_user_model().objects.create_superuser("capo", password="x"))
+
+    def excel(self, righe, intestazione=("Numero", "Anno", "Data", "Tipo Documento", "Cliente", "Totale", "Stato esito")):
+        import io
+
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        for r in (["Elenco documenti"], ["Elenco documenti presenti in"], [""], list(intestazione), *righe):
+            ws.append(r)
+        out = io.BytesIO()
+        wb.save(out)
+        return out.getvalue()
+
+    def test_lettura_degli_esiti(self):
+        anno = str(oggi().year)
+        dati = self.excel([
+            ["1/G", anno, "2026-06-11", "Fattura", "Cliente", str(self.f1.totale), "Accettato dal Cliente"],
+            [" 2/g ", anno, "2026-06-11", "Fattura", "Cliente", "1.00", "Scartato per errori formali"],
+            ["3/G", anno, "2026-06-11", "Fattura", "Cliente", str(self.f3.totale), "In elaborazione"],
+            ["2026000040", anno, "2026-06-11", "Parcella", "Altro", "10", "Non recapitabile al Cliente (definitivo)"],
+            ["1/G", "2020", "2020-01-01", "Fattura", "Vecchia", "10", "Scartato per errori formali"],
+        ])  # fmt: skip
+        r = documenti.importa_esiti(dati)
+        self.assertEqual((r["aggiornate"], r["invariate"], r["non_trovate"], r["importi_diversi"]), (["1/G", "2/G"], 0, ["2026000040", "1/G"], ["2/G"]))
+        self.assertEqual(r["sconosciuti"], ["3/G: In elaborazione"])
+        for f in (self.f1, self.f2, self.f3):
+            f.refresh_from_db()
+        self.assertEqual((self.f1.esito_sdi, self.f2.esito_sdi, self.f3.esito_sdi), ("consegnata", "scartata", ""))
+        self.assertEqual(documenti.importa_esiti(dati)["invariate"], 2)  # rileggere lo stesso file non cambia nulla
+        self.assertEqual(documenti._esito_da_testo("Non recapitabile al Cliente (definitivo)"), "mancata_consegna")
+
+    def test_caricamento_dalla_pagina_e_file_sbagliati(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buono = self.excel([["1/G", str(oggi().year), "", "Fattura", "Cliente", "", "Accettato dal Cliente"]])
+        r = self.client.post(reverse("prefatture_esiti"), {"file": SimpleUploadedFile("elenco.xlsx", buono)}, follow=True)
+        self.assertContains(r, "1 fatture aggiornate")
+        self.f1.refresh_from_db()
+        self.assertEqual(self.f1.esito_sdi, "consegnata")
+        r = self.client.post(reverse("prefatture_esiti"), {"file": SimpleUploadedFile("x.xlsx", b"non excel")}, follow=True)
+        self.assertContains(r, "non è un Excel")
+        senza = self.excel([["1/G", "x"]], intestazione=("Codice", "Altro"))
+        r = self.client.post(reverse("prefatture_esiti"), {"file": SimpleUploadedFile("y.xlsx", senza)}, follow=True)
+        self.assertContains(r, "non trovo le colonne")

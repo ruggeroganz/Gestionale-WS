@@ -31,6 +31,7 @@ urlpatterns = [
     path("ddt/<int:pk>/", views.ddt, name="ddt"),
     path("prefatture/", views.prefatture, name="prefatture"),
     path("prefatture/da-inviare/", views.prefatture_zip, name="prefatture_zip"),
+    path("prefatture/esiti/", views.prefatture_esiti, name="prefatture_esiti"),
     path("prefatture/<int:pk>/", views.prefattura, name="prefattura"),
     path("prefatture/<int:pk>/emetti/", views.prefattura_emetti, name="prefattura_emetti"),
     path("prefatture/<int:pk>/esporta/<str:formato>/", views.prefattura_esporta, name="prefattura_esporta"),

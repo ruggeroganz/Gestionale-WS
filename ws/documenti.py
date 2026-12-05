@@ -447,3 +447,75 @@ def archivio_xml(fatture):
         for pf in fatture:
             z.writestr(nome_file_xml(pf), prefattura_xml(pf))
     return uscita.getvalue()
+
+
+# --------------------------------------------------------------------------
+# Esiti dello SDI dall'elenco Excel esportato dal servizio di invio
+# --------------------------------------------------------------------------
+ESITI_DA_TESTO = [  # (parole nello «Stato esito», esito nel gestionale): vale la prima che compare
+    ("scartat", PreFattura.EsitoSdi.SCARTATA),
+    ("non recapitabil", PreFattura.EsitoSdi.MANCATA_CONSEGNA),
+    ("mancata consegna", PreFattura.EsitoSdi.MANCATA_CONSEGNA),
+    ("accettat", PreFattura.EsitoSdi.CONSEGNATA),
+    ("consegnat", PreFattura.EsitoSdi.CONSEGNATA),
+    ("recapitat", PreFattura.EsitoSdi.CONSEGNATA),
+]
+
+
+def _esito_da_testo(testo):
+    testo = (testo or "").strip().lower()
+    for parole, esito in ESITI_DA_TESTO:
+        if parole in testo:
+            return esito
+    return None
+
+
+def importa_esiti(dati):
+    """Legge l'elenco delle fatture attive (colonne Numero, Anno, Stato esito) e aggiorna gli esiti.
+
+    Restituisce un riepilogo: aggiornate, invariate, non trovate, stati non riconosciuti, importi diversi.
+    """
+    import openpyxl
+
+    try:
+        foglio = openpyxl.load_workbook(io.BytesIO(dati), data_only=True, read_only=True).worksheets[0]
+    except Exception as e:  # openpyxl solleva eccezioni eterogenee su file non validi
+        raise flusso.FlussoError("Il file non è un Excel (.xlsx) leggibile.") from e
+    righe = [[("" if c is None else str(c).strip()) for c in r] for r in foglio.iter_rows(values_only=True)]
+    intestazione = next((i for i, r in enumerate(righe) if "numero" in [c.lower() for c in r] and any("esito" in c.lower() for c in r)), None)
+    if intestazione is None:
+        raise flusso.FlussoError("Nel file non trovo le colonne «Numero» e «Stato esito».")
+    nomi = [c.lower() for c in righe[intestazione]]
+    col = {"numero": nomi.index("numero"), "esito": next(i for i, c in enumerate(nomi) if "esito" in c)}
+    col["anno"] = nomi.index("anno") if "anno" in nomi else None
+    col["totale"] = nomi.index("totale") if "totale" in nomi else None
+    emesse = {}
+    for pf in PreFattura.objects.filter(progressivo__isnull=False).prefetch_related("righe"):
+        emesse[(pf.anno, pf.numero_fattura.replace(" ", "").upper())] = pf
+    esito = {"aggiornate": [], "invariate": 0, "non_trovate": [], "sconosciuti": [], "importi_diversi": []}
+    for r in righe[intestazione + 1 :]:
+        if len(r) <= max(col["numero"], col["esito"]) or not r[col["numero"]]:
+            continue
+        numero = r[col["numero"]].replace(" ", "").upper()
+        anno = int(float(r[col["anno"]])) if col["anno"] is not None and r[col["anno"]].replace(".", "").isdigit() else None
+        pf = emesse.get((anno, numero)) if anno else next((p for (a, n), p in emesse.items() if n == numero), None)
+        if pf is None:
+            esito["non_trovate"].append(r[col["numero"]])
+            continue
+        nuovo = _esito_da_testo(r[col["esito"]])
+        if nuovo is None:
+            esito["sconosciuti"].append(f"{pf.numero_fattura}: {r[col['esito']] or 'vuoto'}")
+            continue
+        if col["totale"] is not None and r[col["totale"]]:
+            try:
+                if abs(Decimal(r[col["totale"]].replace(",", ".")) - pf.totale) >= Decimal("0.01"):
+                    esito["importi_diversi"].append(pf.numero_fattura)
+            except ArithmeticError:
+                pass
+        if pf.esito_sdi == nuovo:
+            esito["invariate"] += 1
+        else:
+            pf.esito_sdi = nuovo
+            pf.save(update_fields=["esito_sdi"])
+            esito["aggiornate"].append(pf.numero_fattura)
+    return esito
